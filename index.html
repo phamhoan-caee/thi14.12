@@ -285,14 +285,32 @@
             left: 0;
             width: 100%;
             height: 100%;
-            background: rgba(220, 53, 69, 0.95);
+            background: rgba(185, 28, 28, 0.96);
             color: white;
-            z-index: 10000;
+            z-index: 20000;
             flex-direction: column;
             justify-content: center;
             align-items: center;
             text-align: center;
-            padding: 20px;
+            padding: 25px;
+        }
+
+        .btn-ack-warning {
+            margin-top: 25px;
+            padding: 14px 32px;
+            font-size: 1.05rem;
+            font-weight: 800;
+            color: #b91c1c;
+            background: #ffffff;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+            transition: transform 0.15s;
+        }
+
+        .btn-ack-warning:hover {
+            transform: scale(1.04);
         }
 
         #result-screen {
@@ -424,10 +442,13 @@
 </head>
 <body oncontextmenu="return false">
     <div id="warning-overlay">
-        <h1 style="font-size: 80px;">⚠️</h1>
-        <h2>CẢNH BÁO VI PHẠM!</h2>
-        <div id="cheat-count-msg" style="margin-top: 15px; font-size: 1.5rem; font-weight: 800;"></div>
-        <p style="margin-top: 10px; font-weight: 600;">Học viên vui lòng quay lại màn hình làm bài ngay!</p>
+        <h1 style="font-size: 72px; margin-bottom: 10px;">⚠️</h1>
+        <h2 style="font-size: 1.8rem; letter-spacing: 0.5px;">CẢNH BÁO VI PHẠM QUY CHẾ THI!</h2>
+        <div id="cheat-count-msg" style="margin-top: 15px; font-size: 1.5rem; font-weight: 900; background: rgba(0,0,0,0.25); padding: 10px 24px; border-radius: 12px;"></div>
+        <p id="cheat-sub-msg" style="margin-top: 14px; font-weight: 600; max-width: 480px; line-height: 1.5;">
+            Hệ thống đã ghi nhận hành vi rời khỏi màn hình làm bài. Quá 3 lần vi phạm bài thi sẽ tự động nộp!
+        </p>
+        <button id="btnAckWarning" class="btn-ack-warning" onclick="dismissWarning()">TÔI ĐÃ HIỂU — QUAY LẠI LÀM BÀI</button>
     </div>
 
     <div id="confirm-modal-overlay">
@@ -537,6 +558,7 @@
         const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbx6THjLoqKWcbhLebBbtNwR7_uB8w1MCtiIYlijBk7wARnLebBGE9bHFOAi23JJLrXSnA/exec";
         const MAX_QUESTIONS = 25;
         const PASS_THRESHOLD = 21; // 21/25 câu (~8.4 điểm)
+        const MAX_VIOLATIONS = 3;
 
         let allQuestions = [];
         let selectedQuestions = [];
@@ -549,6 +571,11 @@
         let cheatCount = 0;
         let isLoadingBank = false;
         let currentLoadToken = 0;
+
+        // Trạng thái theo dõi rời màn hình chống lặp và chống kẹt
+        let isAwayFromScreen = false;
+        let lastLeaveTimestamp = 0;
+        let autoSubmitTimeout = null;
 
         const synth = window.speechSynthesis || null;
         let isVoiceEnabled = true;
@@ -595,7 +622,9 @@
                 if (icon) {
                     icon.innerHTML = '<path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>';
                 }
-                if (isQuizStarted && !isSubmitted && selectedQuestions[currentQuestionIndex]) {
+                const warnEl = document.getElementById('warning-overlay');
+                const isWarningOpen = warnEl && warnEl.style.display === 'flex';
+                if (isQuizStarted && !isSubmitted && !isWarningOpen && selectedQuestions[currentQuestionIndex]) {
                     aiSpeakQuestion(selectedQuestions[currentQuestionIndex], currentQuestionIndex);
                 }
             } else {
@@ -649,9 +678,9 @@
 
         function playWarningAI(count) {
             if (!isVoiceEnabled || !synth) return;
-            const text = (count < 3)
+            const text = (count < MAX_VIOLATIONS)
                 ? `Cảnh báo lần ${count}! Học viên không được thoát khỏi màn hình bài thi.`
-                : "Học viên vi phạm quá 3 lần, hệ thống tự động nộp bài!";
+                : `Học viên vi phạm ${MAX_VIOLATIONS} lần, hệ thống tự động nộp bài!`;
             speakText(text);
         }
 
@@ -758,6 +787,9 @@
 
         function startQuiz() {
             isQuizStarted = true;
+            isSubmitted = false;
+            isAwayFromScreen = false;
+            lastLeaveTimestamp = 0;
             studentAnswers = [];
             currentQuestionIndex = 0;
             cheatCount = 0;
@@ -817,11 +849,15 @@
             renderGrid();
             updateProgressBar();
 
-            speechTimeout = setTimeout(() => {
-                if (currentQuestionIndex === idx && !isSubmitted) {
-                    aiSpeakQuestion(q, idx);
-                }
-            }, 250);
+            const warnEl = document.getElementById('warning-overlay');
+            const isWarningOpen = warnEl && warnEl.style.display === 'flex';
+            if (!isWarningOpen) {
+                speechTimeout = setTimeout(() => {
+                    if (currentQuestionIndex === idx && !isSubmitted) {
+                        aiSpeakQuestion(q, idx);
+                    }
+                }, 250);
+            }
         }
 
         function handleSelect(qIdx, label, optionIdx, element) {
@@ -907,6 +943,7 @@
             isSubmitted = true;
             closeConfirmModal();
             if (timerInterval) clearInterval(timerInterval);
+            if (autoSubmitTimeout) clearTimeout(autoSubmitTimeout);
             stopSpeaking();
 
             document.getElementById('warning-overlay').style.display = 'none';
@@ -978,31 +1015,113 @@
             }, 1000);
         }
 
-        document.addEventListener("visibilitychange", function() {
+        // ============================================================
+        // HỆ THỐNG GIÁM SÁT RỜI MÀN HÌNH (CHỐNG LẶP & CHỐNG KẸT TRẠNG THÁI)
+        // ============================================================
+        function registerScreenLeave(reason) {
+            if (!isQuizStarted || isSubmitted) return;
+
             const quizScreen = document.getElementById('quiz-screen');
-            if (document.visibilityState === 'hidden' && isQuizStarted && quizScreen.style.display === 'grid' && !isSubmitted) {
-                cheatCount++;
-                document.getElementById('warning-overlay').style.display = 'flex';
-                document.getElementById('cheat-count-msg').innerText = `Vi phạm lần: ${cheatCount}/3`;
-                playWarningAI(cheatCount);
-                if (cheatCount >= 3) {
-                    setTimeout(() => { finalizeSubmission(); }, 1500);
+            const isQuizVisible = quizScreen && window.getComputedStyle(quizScreen).display !== 'none';
+            if (!isQuizVisible) return;
+
+            // Nếu đã đánh dấu đang rời màn hình thì không cộng dồn 2 lần cho cùng 1 lần thoát
+            if (isAwayFromScreen) return;
+
+            // Chống bắn sự kiện kép (visibilitychange + blur cùng lúc trong < 400ms)
+            const now = Date.now();
+            if (now - lastLeaveTimestamp < 400) return;
+
+            isAwayFromScreen = true;
+            lastLeaveTimestamp = now;
+            cheatCount++;
+
+            const warnOverlay = document.getElementById('warning-overlay');
+            const msgEl = document.getElementById('cheat-count-msg');
+            const subMsgEl = document.getElementById('cheat-sub-msg');
+            const ackBtn = document.getElementById('btnAckWarning');
+
+            if (msgEl) {
+                msgEl.innerText = `VI PHẠM LẦN: ${cheatCount}/${MAX_VIOLATIONS}`;
+            }
+
+            if (cheatCount >= MAX_VIOLATIONS) {
+                if (subMsgEl) {
+                    subMsgEl.innerText = `Bạn đã rời màn hình đủ ${MAX_VIOLATIONS} lần. Hệ thống đang tự động khóa bài và nộp kết quả!`;
                 }
+                if (ackBtn) {
+                    ackBtn.style.display = 'none';
+                }
+            } else {
+                if (subMsgEl) {
+                    subMsgEl.innerText = `Hệ thống đã ghi nhận lần thoát thứ ${cheatCount}. Còn ${MAX_VIOLATIONS - cheatCount} lần cảnh báo trước khi tự động nộp bài!`;
+                }
+                if (ackBtn) {
+                    ackBtn.style.display = 'inline-block';
+                }
+            }
+
+            if (warnOverlay) {
+                warnOverlay.style.display = 'flex';
+            }
+
+            playWarningAI(cheatCount);
+
+            if (cheatCount >= MAX_VIOLATIONS) {
+                if (autoSubmitTimeout) clearTimeout(autoSubmitTimeout);
+                autoSubmitTimeout = setTimeout(() => {
+                    if (!isSubmitted) finalizeSubmission();
+                }, 1800);
+            }
+        }
+
+        function markScreenReturned() {
+            // Chỉ reset cờ isAwayFromScreen khi màn hình thực sự quay lại và đang hiển thị
+            if (!document.hidden && document.hasFocus()) {
+                isAwayFromScreen = false;
+            }
+        }
+
+        function dismissWarning() {
+            if (isSubmitted || cheatCount >= MAX_VIOLATIONS) return;
+            isAwayFromScreen = false;
+            const warnOverlay = document.getElementById('warning-overlay');
+            if (warnOverlay) {
+                warnOverlay.style.display = 'none';
+            }
+            stopSpeaking();
+            if (selectedQuestions[currentQuestionIndex]) {
+                speechTimeout = setTimeout(() => {
+                    if (!isSubmitted && !isAwayFromScreen) {
+                        aiSpeakQuestion(selectedQuestions[currentQuestionIndex], currentQuestionIndex);
+                    }
+                }, 250);
+            }
+        }
+
+        // 1. Bắt chuyển tab, thu nhỏ trình duyệt, về màn hình chính điện thoại
+        document.addEventListener("visibilitychange", function() {
+            if (document.hidden) {
+                registerScreenLeave("visibilitychange");
+            } else {
+                markScreenReturned();
             }
         });
 
-        window.onfocus = () => {
-            if (isQuizStarted && !isSubmitted && cheatCount < 3) {
-                const warnEl = document.getElementById('warning-overlay');
-                if (warnEl && warnEl.style.display === 'flex') {
-                    warnEl.style.display = 'none';
-                    stopSpeaking();
-                    if (selectedQuestions[currentQuestionIndex]) {
-                        aiSpeakQuestion(selectedQuestions[currentQuestionIndex], currentQuestionIndex);
-                    }
-                }
-            }
-        };
+        // 2. Bắt chuyển sang ứng dụng/cửa sổ khác trên máy tính (Alt+Tab, click cửa sổ ngoài)
+        window.addEventListener("blur", function() {
+            registerScreenLeave("blur");
+        });
+
+        // 3. Mở khóa trạng thái khi người dùng quay lại cửa sổ thi (cảnh báo vẫn giữ nguyên đến khi bấm "TÔI ĐÃ HIỂU")
+        window.addEventListener("focus", function() {
+            markScreenReturned();
+        });
+
+        // 4. Bắt đóng/ẩn trang trên Safari / iOS
+        window.addEventListener("pagehide", function() {
+            registerScreenLeave("pagehide");
+        });
     </script>
 </body>
 </html>
